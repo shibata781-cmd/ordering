@@ -589,6 +589,10 @@ function gasPost(data, ok, ng) {
   fetch(GAS_API, {method:'POST', body:JSON.stringify(data)})
     .then(function(r){return r.json();}).then(ok).catch(ng||function(){});
 }
+function genIdemKey() {
+  if (window.crypto && window.crypto.randomUUID) return crypto.randomUUID();
+  return 'idem-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+}
 
 const MOCK_PROFILES = [
   { userId:'DEMO_U001', displayName:'山田 花子',  isMock:true },
@@ -1082,14 +1086,15 @@ function submitOrder() {
   localStorage.setItem(ACC_KEY, JSON.stringify({ facilityName:fName, contactName:cName, tel:document.getElementById('tel').value.trim(), email:document.getElementById('email').value.trim() }));
 
   const orderData = {
-    customerId:   facilityId,
-    lineUserId:   liffUser?.userId||'',
-    facilityName: fName,
-    contactName:  cName,
-    tel:          document.getElementById('tel').value.trim(),
-    email:        document.getElementById('email').value.trim(),
-    deliveryDate: dDate,
-    note:         document.getElementById('note').value.trim(),
+    customerId:      facilityId,
+    lineUserId:      liffUser?.userId||'',
+    facilityName:    fName,
+    contactName:     cName,
+    tel:             document.getElementById('tel').value.trim(),
+    email:           document.getElementById('email').value.trim(),
+    deliveryDate:    dDate,
+    note:            document.getElementById('note').value.trim(),
+    idempotencyKey:  genIdemKey(),
     items: getCartItems().map(function(p) {
       return {code:p.code, name:p.name, unit:p.unit, price:p.price, supplier:p.supplier, quantity:p.qty};
     }),
