@@ -1071,6 +1071,8 @@ function submitOrder() {
   }
   // 自社の休業日（CLOSED_DATES）は配送希望日に選べない
   if (isClosedDate(dDate)) { showCheckoutAlert(closedDateMessage()); return; }
+  // 日曜（OPEN_SUNDAYS の日を除く）は配送希望日に選べない【2026-12-10】
+  if (isClosedSunday(dDate)) { showCheckoutAlert(CLOSED_SUNDAY_MESSAGE); return; }
 
   const btn = document.getElementById('submitBtn');
   btn.disabled=true;
@@ -1241,6 +1243,8 @@ function submitEdit() {
   const deliveryDate = document.getElementById('editDeliveryDate').value;
   // 自社の休業日（CLOSED_DATES）は配送希望日に選べない
   if (deliveryDate && isClosedDate(deliveryDate)) { alert(closedDateMessage()); return; }
+  // 日曜（OPEN_SUNDAYS の日を除く）は配送希望日に選べない【2026-12-10】
+  if (deliveryDate && isClosedSunday(deliveryDate)) { alert(CLOSED_SUNDAY_MESSAGE); return; }
   const btn = document.getElementById('editSubmitBtn');
   btn.disabled = true; btn.textContent = '送信中...';
   const _done = function(res) {
@@ -1283,6 +1287,23 @@ function closedDateMessage() {
     return Number(p[1]) + '月' + Number(p[2]) + '日';
   }).join('・');
   return label + 'は休業日のため配送できません。別の日をお選びください。';
+}
+// ── 日曜は休業日（配送しない）【2026-12-10 社長判断：営業日は月〜土】 ──
+// 日曜でも配送する日だけをここに書く（2027-01-03 は年始のため営業。2026-12-02 社長指示）。
+// 【注意】サーバー側 Code.gs の OPEN_SUNDAYS_ と必ず同じ内容にする。
+//         同じ内容を置く場所の一覧は、05_ツール/gas_発注システム/Code.gs の OPEN_SUNDAYS_ のコメントにある。
+var OPEN_SUNDAYS = ['2027-01-03'];
+// お断りの文言。LINEカード注文の入力画面（quick-order.ts）と同じにする。
+var CLOSED_SUNDAY_MESSAGE = '日曜日は休業日のため、別の日をお選びください。';
+// 日付文字列（YYYY-MM-DD / YYYY/MM/DD）が「配送できない日曜」かを判定
+function isClosedSunday(s) {
+  var m = String(s || '').match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+  if (!m) return false;
+  var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) return false;
+  if (d.getDay() !== 0) return false;
+  var ymd = m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+  return OPEN_SUNDAYS.indexOf(ymd) < 0;
 }
 // 年末年始のお知らせは 2027-01-03 まで表示する（端末の日付で判定。来年分は文面と日付を書き換える）
 var YEAR_END_NOTICE_HIDE_FROM = '2027-01-04';
