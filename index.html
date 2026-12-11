@@ -593,6 +593,17 @@ function genIdemKey() {
   if (window.crypto && window.crypto.randomUUID) return crypto.randomUUID();
   return 'idem-' + Date.now() + '-' + Math.random().toString(36).slice(2);
 }
+// 押し直しの二重注文を防ぐ【2026-12-11 社長判断】
+// 「通信エラー」のあとの押し直しで、送る中身が前回と1文字も変わらなければ、前回と同じ合言葉を使う
+// （1回目が実は届いていた場合に、サーバーが同じ注文と見分けて1件にまとめる）。
+// 中身が1つでも変われば新しい合言葉にする。注文が成功したら捨てる（次の注文は必ず新しい合言葉）。
+var _idemLast = null;   // { body: 送る中身（合言葉を除く）, key: そのとき付けた合言葉 }
+function idemKeyFor(orderData) {
+  var body = JSON.stringify(orderData);
+  if (!_idemLast || _idemLast.body !== body) _idemLast = { body: body, key: genIdemKey() };
+  return _idemLast.key;
+}
+function clearIdemKey() { _idemLast = null; }
 
 const MOCK_PROFILES = [
   { userId:'DEMO_U001', displayName:'山田 花子',  isMock:true },
@@ -1094,14 +1105,15 @@ function submitOrder() {
     email:           document.getElementById('email').value.trim(),
     deliveryDate:    dDate,
     note:            document.getElementById('note').value.trim(),
-    idempotencyKey:  genIdemKey(),
     items: getCartItems().map(function(p) {
       return {code:p.code, name:p.name, unit:p.unit, price:p.price, supplier:p.supplier, quantity:p.qty};
     }),
   };
+  // 合言葉は、送る中身がそろってから付ける（中身が前回と同じなら前回と同じ合言葉になる）
+  orderData.idempotencyKey = idemKeyFor(orderData);
   const _onSuccess = function(res) {
     btn.disabled=false; btn.textContent='発注する';
-    if (res.success) { closeCheckout(); showComplete(res.orderId, fName, dDate); }
+    if (res.success) { clearIdemKey(); closeCheckout(); showComplete(res.orderId, fName, dDate); }
     else { showCheckoutAlert(res.message); }
   };
   const _onError = function() {
