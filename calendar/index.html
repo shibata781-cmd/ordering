@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="共有カレンダー">
+<title>共有カレンダー</title>
+<!--
+  共有カレンダー（05_ツール/gas_共有カレンダー）の入口ページ。2026-12-15作成。
+  Googleの画面を直接開くと上に「Googleではなくユーザーが作成」の帯が出るため、このページの枠に埋め込んで開く。
+  URLの形：https://shibata781-cmd.github.io/ordering/calendar/#k=（合言葉）
+  合言葉は「#」の後ろにあるので、ブラウザからGitHubへは送られない。このページは合言葉を保存しない。
+  公開：master へプッシュすると .github/workflows/deploy-ordering.yml が ordering リポジトリの calendar/ へ写す。
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #f6f8f7; }
+  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+  .msg { font-family: sans-serif; padding: 32px 20px; line-height: 1.8; color: #1f2a24; }
+</style>
+</head>
+<body>
+<script>
+(function () {
+  'use strict';
+  var GAS = 'https://script.google.com/macros/s/AKfycbwy1rb6k0Z8qu5RDD8PPw6KtZa2J3KHPseuCRkFhJDzTVvLqGOkGPlsRgn9fA57hATrVA/exec';
+  var m = /(?:^|[#&])k=([A-Za-z0-9_-]{16,128})(?:&|$)/.exec(location.hash);
+  if (!m) {
+    var d = document.createElement('div');
+    d.className = 'msg';
+    d.innerHTML = '<b>このURLでは開けません。</b><br>受け取ったURLをそのまま開いているか確認してください。';
+    document.body.appendChild(d);
+    return;
+  }
+  var f = document.createElement('iframe');
+  f.title = '共有カレンダー';
+  f.src = GAS + '?k=' + encodeURIComponent(m[1]);
+  document.body.appendChild(f);
+})();
+</script>
+</body>
+</html>
