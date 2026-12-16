@@ -6,38 +6,217 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="共有カレンダー">
+<meta name="theme-color" content="#008f5d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <title>共有カレンダー</title>
 <!--
-  共有カレンダー（05_ツール/gas_共有カレンダー）の入口ページ。2026-12-15作成。
+  共有カレンダー（05_ツール/gas_共有カレンダー）の入口ページ。2026-12-15作成、2026-12-16にアプリ化。
   Googleの画面を直接開くと上に「Googleではなくユーザーが作成」の帯が出るため、このページの枠に埋め込んで開く。
   URLの形：https://shibata781-cmd.github.io/ordering/calendar/#k=（合言葉）
-  合言葉は「#」の後ろにあるので、ブラウザからGitHubへは送られない。このページは合言葉を保存しない。
+  合言葉は「#」の後ろにあるので、ブラウザからGitHubへは送られない。
+
+  2026-12-16 に足したこと（スマホのホーム画面に置いてアプリとして使い、通知を受け取るため）
+   - manifest.webmanifest とアイコン：ホーム画面に追加すると、アドレス欄のない全画面で開く。
+   - sw.js：通知を受け取って表示する係。
+   - 合言葉をこの端末の中（localStorage）に覚える。ホーム画面から開くとURLの「#」以降が付かないことがあるため。
+     覚えるのはこの端末だけで、外へは送らない。送信係へ送るのは、合言葉をSHA-256にかけた印だけ。
+   - 通知の帯：下の PUSH が空のあいだは出ない（送信係を公開してからURLを入れる）。
+
   公開：master へプッシュすると .github/workflows/deploy-ordering.yml が ordering リポジトリの calendar/ へ写す。
 -->
 <style>
   html, body { margin: 0; height: 100%; background: #f6f8f7; }
-  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
-  .msg { font-family: sans-serif; padding: 32px 20px; line-height: 1.8; color: #1f2a24; }
+  body { display: flex; flex-direction: column; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif; }
+  iframe { flex: 1 1 auto; width: 100%; min-height: 0; border: 0; display: block; }
+  .msg { padding: 32px 20px; line-height: 1.8; color: #1f2a24; }
+  .msg input { box-sizing: border-box; width: 100%; margin: 12px 0; padding: 12px; font-size: 16px; border: 1px solid #9aa69e; border-radius: 8px; }
+  .msg button, #bar button.on { padding: 10px 16px; font-size: 15px; font-weight: 700; color: #fff; background: #008f5d; border: 0; border-radius: 8px; }
+  .msg .err { color: #c8372d; min-height: 1.8em; }
+  #bar { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 8px 10px; padding-top: calc(8px + env(safe-area-inset-top)); font-size: 14px; line-height: 1.5; color: #064d37; background: #d4f1e6; border-bottom: 1px solid #b7e3d2; }
+  #bar[hidden] { display: none; }
+  #bar.bad { color: #7a1d16; background: #fbe4e1; border-color: #f0c2bc; }
+  #bar span { flex: 1 1 auto; }
+  #bar button { flex: 0 0 auto; }
+  #bar button.x { width: 36px; height: 36px; font-size: 20px; line-height: 1; color: inherit; background: transparent; border: 0; }
 </style>
 </head>
 <body>
+<div id="bar" hidden role="status"><span id="barText"></span><button id="barOn" class="on" type="button" hidden>オンにする</button><button id="barX" class="x" type="button" aria-label="閉じる">×</button></div>
 <script>
 (function () {
   'use strict';
   var GAS = 'https://script.google.com/macros/s/AKfycbwy1rb6k0Z8qu5RDD8PPw6KtZa2J3KHPseuCRkFhJDzTVvLqGOkGPlsRgn9fA57hATrVA/exec';
-  var m = /(?:^|[#&])k=([A-Za-z0-9_-]{16,128})(?:&|$)/.exec(location.hash);
-  if (!m) {
+  // 通知の送信係（05_ツール/cf_共有カレンダー通知）のURL。末尾に / を付けない。空のあいだは通知の帯を出さない。
+  var PUSH = 'https://calendar-push.akira-shibata-2b3.workers.dev';
+
+  var KEY_STORE = 'cal_k';       // 合言葉
+  var SYNC_STORE = 'cal_sync';   // 通知の登録先を送信係へ届けた記録（登録先と日時）
+  var OFF_STORE = 'cal_bar_off'; // 帯を × で閉じた日時
+  var RESYNC_MS = 7 * 86400000;  // 登録先は7日ごとに届け直す（送信係の側で消えていても元に戻るように）
+  var BAR_OFF_MS = 14 * 86400000;
+
+  function lsGet(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+  /** URLか合言葉そのものの文字列から、合言葉を取り出す。 */
+  function pickKey(text) {
+    var t = String(text || '').trim();
+    var m = /(?:^|[#&?])k=([A-Za-z0-9_-]{16,128})(?:&|$)/.exec(t);
+    if (m) return m[1];
+    return /^[A-Za-z0-9_-]{16,128}$/.test(t) ? t : '';
+  }
+
+  // ───────── 合言葉 ─────────
+  var key = pickKey(location.hash);
+  if (key) lsSet(KEY_STORE, key);
+  else key = pickKey(lsGet(KEY_STORE));
+
+  /** 合言葉がないとき。受け取ったURLを貼り付けてもらう。 */
+  function ask() {
     var d = document.createElement('div');
     d.className = 'msg';
-    d.innerHTML = '<b>このURLでは開けません。</b><br>受け取ったURLをそのまま開いているか確認してください。';
+    var b = document.createElement('b');
+    b.textContent = 'このURLでは開けません。';
+    var p = document.createElement('div');
+    p.textContent = '受け取ったURLをそのまま開くか、下の欄に受け取ったURLを貼り付けてください。';
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('autocapitalize', 'off');
+    input.setAttribute('aria-label', '受け取ったURL');
+    input.placeholder = '受け取ったURL';
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = '開く';
+    var err = document.createElement('div');
+    err.className = 'err';
+    btn.onclick = function () {
+      var k = pickKey(input.value);
+      if (!k) { err.textContent = 'URLの形が違います。受け取ったURLをすべて貼り付けてください。'; return; }
+      lsSet(KEY_STORE, k);
+      d.remove();
+      start(k);
+    };
+    d.appendChild(b); d.appendChild(p); d.appendChild(input); d.appendChild(btn); d.appendChild(err);
     document.body.appendChild(d);
-    return;
   }
-  var f = document.createElement('iframe');
-  f.title = '共有カレンダー';
-  f.src = GAS + '?k=' + encodeURIComponent(m[1]);
-  document.body.appendChild(f);
+
+  function start(k) {
+    var f = document.createElement('iframe');
+    f.title = '共有カレンダー';
+    f.src = GAS + '?k=' + encodeURIComponent(k);
+    document.body.appendChild(f);
+    try { setupPush(k); } catch (e) {}
+  }
+
+  // ───────── 通知の帯 ─────────
+  var bar = document.getElementById('bar');
+  var barText = document.getElementById('barText');
+  var barOn = document.getElementById('barOn');
+  var barTimer = 0;
+  document.getElementById('barX').onclick = function () { lsSet(OFF_STORE, String(Date.now())); bar.hidden = true; };
+
+  function barOff() { var t = Number(lsGet(OFF_STORE)) || 0; return t > 0 && Date.now() - t < BAR_OFF_MS; }
+  /** opt.onClick を渡すと「オンにする」ボタンが出る。opt.bad は赤、opt.ms は自動で閉じるまでの時間、opt.force は × で閉じた後でも出す。 */
+  function showBar(text, opt) {
+    opt = opt || {};
+    if (!opt.force && barOff()) return;
+    clearTimeout(barTimer);
+    barText.textContent = text;
+    bar.classList.toggle('bad', !!opt.bad);
+    barOn.hidden = !opt.onClick;
+    barOn.onclick = opt.onClick || null;
+    bar.hidden = false;
+    if (opt.ms) barTimer = setTimeout(function () { bar.hidden = true; }, opt.ms);
+  }
+
+  // ───────── 通知の登録 ─────────
+  function b64uToBytes(s) {
+    s = String(s).replace(/-/g, '+').replace(/_/g, '/');
+    var bin = atob(s + '===='.slice(0, (4 - s.length % 4) % 4));
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function bytesToB64u(buf) {
+    var b = new Uint8Array(buf), s = '';
+    for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  /** 合言葉の印（SHA-256の16進64文字）。送信係には合言葉そのものを渡さない。 */
+  function userMark(k) {
+    return crypto.subtle.digest('SHA-256', new TextEncoder().encode(k)).then(function (buf) {
+      var b = new Uint8Array(buf), s = '';
+      for (var i = 0; i < b.length; i++) s += (b[i] < 16 ? '0' : '') + b[i].toString(16);
+      return s;
+    });
+  }
+
+  function setupPush(k) {
+    if (!PUSH) return;
+    var standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+    var ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    var supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && window.crypto && crypto.subtle;
+    if (!supported) {
+      // iPhoneは、ホーム画面に追加したアプリからでないと通知を登録できない（iOS 16.4以上）
+      if (ios && !standalone) showBar('通知を受け取るには、共有ボタンから「ホーム画面に追加」を選び、できたアイコンから開いてください。');
+      return;
+    }
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      if (Notification.permission === 'granted') { register(reg, k, false); return; }
+      if (Notification.permission === 'denied') {
+        showBar('通知が止められています。受け取るには、端末の設定でこのアプリの通知を許可してください。');
+        return;
+      }
+      showBar('予定の追加や変更を、スマホの通知で受け取れます。', {
+        onClick: function () {
+          // 許可の問い合わせは、ボタンを押した操作の中で出す（iPhoneの決まり）
+          Notification.requestPermission().then(function (p) {
+            if (p === 'granted') register(reg, k, true);
+            else showBar('通知は許可されませんでした。あとで端末の設定から許可できます。', { force: true, ms: 6000 });
+          });
+        },
+      });
+    }).catch(function () {});
+  }
+
+  /** 通知の登録先を作り、送信係へ届ける。announce が真のときだけ結果を帯に出す。 */
+  function register(reg, k, announce) {
+    fetch(PUSH + '/vapid').then(function (r) { return r.json(); }).then(function (v) {
+      if (!v || !v.key) throw new Error('鍵がありません');
+      return reg.pushManager.getSubscription().then(function (sub) {
+        // 送信係の鍵が変わっていたら、古い登録先は使えないので作り直す
+        var same = sub && sub.options && sub.options.applicationServerKey && bytesToB64u(sub.options.applicationServerKey) === v.key;
+        if (sub && same) return sub;
+        return (sub ? sub.unsubscribe() : Promise.resolve()).then(function () {
+          return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(v.key) });
+        });
+      });
+    }).then(function (sub) {
+      var last = lsGet(SYNC_STORE).split('|');
+      if (!announce && last[0] === sub.endpoint && Date.now() - (Number(last[1]) || 0) < RESYNC_MS) return true;
+      return userMark(k).then(function (u) {
+        return fetch(PUSH + '/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ u: u, sub: sub.toJSON() }) });
+      }).then(function (r) {
+        if (!r.ok) throw new Error('登録できませんでした（' + r.status + '）');
+        lsSet(SYNC_STORE, sub.endpoint + '|' + Date.now());
+        return true;
+      });
+    }).then(function () {
+      if (announce) showBar('通知をオンにしました。相手が予定を書き込むと、このスマホに通知が届きます。', { force: true, ms: 6000 });
+      else bar.hidden = true;
+    }).catch(function (e) {
+      if (announce) showBar('通知の登録に失敗しました。通信の状態を確かめて、開き直してください。（' + (e && e.message || e) + '）', { force: true, bad: true });
+    });
+  }
+
+  // ───────── 始める（上の部品をすべて用意してから）─────────
+  if (key) start(key);
+  else ask();
 })();
 </script>
 </body>
