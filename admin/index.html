@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="受注管理">
+<title>管理画面</title>
+<!--
+  受注システム（05_ツール/gas_発注システム）の管理画面の入口ページ。2026-12-15作成。
+  Googleの画面を直接開くと上に「Googleではなくユーザーが作成」の帯が出るため、このページの枠に埋め込んで開く。
+
+  URLの形：
+    管理画面        https://shibata781-cmd.github.io/ordering/admin/#k=（鍵）
+    子画面（新しいタブ） https://shibata781-cmd.github.io/ordering/admin/#mode=fax&k=（鍵）
+  鍵は「#」の後ろにあるので、ブラウザからGitHubへは送られない。このページは鍵をファイルにも端末にも保存しない
+  （開いている間だけ覚えておく）。
+  子画面では、開いた直後にアドレス欄から鍵を消す。管理画面は、ブックマークとホーム画面用に鍵つきのまま残す
+  （決定記録 D-013 の (b)(c) と同じ扱い）。
+
+  受注システム側は、枠のURLに via=entry が付いているときだけ、子画面を「このページ＋画面名」で開き、
+  「管理画面に戻る」をこのページへの合図（postMessage）に切り替える。直接開いたときの動きは変わらない。
+
+  公開：master へプッシュすると .github/workflows/deploy-ordering.yml が ordering リポジトリの admin/ へ写す。
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #f6f8f7; }
+  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+  .msg { font-family: sans-serif; padding: 32px 20px; line-height: 1.8; color: #1f2a24; }
+</style>
+</head>
+<body>
+<script>
+(function () {
+  'use strict';
+  var GAS = 'https://script.google.com/macros/s/AKfycbwe3WHtv4X_fZeBEK8bNeLsi49kCcHc-0FCoHIrjGn9_2RaF92uZ2eXKMY1nOClmDhFcQ/exec';
+  // 開いてよい画面（受注システムの管理画面8枚）と、タブに出す名前
+  var MODES = {
+    admin: '管理画面', purchase: '発注書', fax: 'FAX受注入力', po: '注文書（仕入先あて）',
+    invoice: '請求書発行', payments: '入金管理', accounting: '仕入と会計', dashboard: '数値管理'
+  };
+  var token = null;   // 鍵。このページを開いている間だけ覚える
+  var frame = null;
+
+  function parseHash() {
+    var p = {};
+    location.hash.replace(/^#/, '').split('&').forEach(function (kv) {
+      var i = kv.indexOf('=');
+      if (i <= 0) return;
+      try { p[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); } catch (e) { /* 壊れた値は無視 */ }
+    });
+    return p;
+  }
+
+  function showMsg(html) {
+    if (frame) { frame.remove(); frame = null; }
+    var d = document.getElementById('msg') || document.createElement('div');
+    d.id = 'msg';
+    d.className = 'msg';
+    d.innerHTML = html;
+    document.body.appendChild(d);
+  }
+
+  function render() {
+    var p = parseHash();
+    if (p.k && /^[\x21-\x7e]{16,256}$/.test(p.k)) token = p.k;   // 半角の見える文字だけ。送るときは encodeURIComponent する
+    var mode = MODES.hasOwnProperty(p.mode) ? p.mode : 'admin';
+    var id = (p.id && /^[A-Za-z0-9_-]{1,64}$/.test(p.id)) ? p.id : '';
+    if (!token) {
+      showMsg(mode === 'admin'
+        ? '<b>このURLでは開けません。</b><br>受け取った管理画面のURLをそのまま開いているか確認してください。'
+        : '<b>この画面は開き直しが必要です。</b><br>管理画面のボタンから、もう一度開いてください。');
+      return;
+    }
+    // 子画面ではアドレス欄から鍵を消す（履歴・URLのコピーに鍵を残さない）。管理画面は鍵つきのまま
+    if (mode !== 'admin' && p.k) {
+      history.replaceState(null, '', location.pathname + location.search + '#mode=' + mode + (id ? '&id=' + encodeURIComponent(id) : ''));
+    }
+    document.title = MODES[mode];
+    var old = document.getElementById('msg');
+    if (old) old.remove();
+    // 枠は毎回作り直す（src の付け替えだとブラウザの「戻る」の履歴に枠の中の移動が積まれるため）
+    if (frame) frame.remove();
+    frame = document.createElement('iframe');
+    frame.title = MODES[mode];
+    frame.setAttribute('referrerpolicy', 'no-referrer');
+    frame.setAttribute('allow', 'clipboard-write');
+    frame.src = GAS + '?mode=' + mode + (id ? '&id=' + encodeURIComponent(id) : '')
+      + '&token=' + encodeURIComponent(token) + '&via=entry';
+    document.body.appendChild(frame);
+  }
+
+  // 受注システムの画面からの合図。受け付けるのはGoogleの画面（*-script.googleusercontent.com）からの「管理画面に戻る」だけ
+  window.addEventListener('message', function (e) {
+    if (!/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(e.origin)) return;
+    var d = e.data;
+    if (!d || d.type !== 'ts-admin-nav' || d.to !== 'admin' || !token) return;
+    location.hash = 'k=' + encodeURIComponent(token);   // hashchange で管理画面を開く
+  });
+  window.addEventListener('hashchange', render);
+  render();
+})();
+</script>
+</body>
+</html>
