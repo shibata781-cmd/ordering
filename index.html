@@ -539,6 +539,24 @@ document.addEventListener('DOMContentLoaded', function() {
 <script>
 // ═══════════════ STATE ═══════════════
 let allProducts = [];
+// ── 商品写真（2026-12-20）。写真がある商品コードの一覧を GitHub Pages から読む。
+// 読めなくても注文はできる（写真の枠が灰色になるだけ）。作り方は 05_ツール/発注画面_商品写真/README.md
+const PHOTO_BASE = 'https://shibata781-cmd.github.io/ordering/img/';
+let photoCodes = null;
+fetch(PHOTO_BASE + 'list.json', { cache: 'no-cache' })
+  .then(function(r) { return r.ok ? r.json() : []; })
+  .then(function(list) {
+    photoCodes = new Set(Array.isArray(list) ? list : []);
+    if (allProducts.length) applyFilter();
+  })
+  .catch(function() { photoCodes = new Set(); });
+function photoHtml(p) {
+  const box = 'width:64px;height:64px;flex-shrink:0;border-radius:6px;background:#f5f5f5;overflow:hidden;';
+  if (!photoCodes || !photoCodes.has(String(p.code))) return '<div style="' + box + '"></div>';
+  return '<div style="' + box + 'background:#fff;border:1px solid #eee;">'
+       + '<img src="' + PHOTO_BASE + encodeURIComponent(p.code) + '.jpg" alt="" loading="lazy" decoding="async"'
+       + ' onerror="this.remove()" style="width:100%;height:100%;object-fit:contain;display:block;"></div>';
+}
 let cart        = {};
 let activeCat   = 'すべて';
 let searchQ     = '';
@@ -896,6 +914,7 @@ function renderProductList(products) {
     return `
     <div id="card_${esc(p.code)}" style="border-bottom:1px solid #e8e8e8;background:${bg};">
       <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;">
+        ${photoHtml(p)}
         <div style="flex:1;min-width:0;text-align:left;">
           <div style="font-size:16px;font-weight:700;line-height:1.5;color:#503c3c;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${esc(p.name)}</div>
           <div style="font-size:16px;margin-top:3px;">
